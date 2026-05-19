@@ -59,6 +59,28 @@ def _row_sync_updates(row: Optional[sqlite3.Row]) -> Dict[str, Any]:
     }
 
 
+def _safe_post_discord(post_discord: PostDiscord, text: str, notify: Notify) -> Optional[str]:
+    try:
+        return post_discord(text)
+    except SystemExit as e:
+        notify("stderr", f"⚠️ Discord adapter skipped: {e}")
+        return None
+    except Exception as e:
+        notify("stderr", f"⚠️ Discord adapter failed: {e}")
+        return None
+
+
+def _safe_edit_discord(edit_discord: EditDiscord, msg_id: str, text: str, notify: Notify) -> bool:
+    try:
+        return edit_discord(msg_id, text)
+    except SystemExit as e:
+        notify("stderr", f"⚠️ Discord adapter skipped: {e}")
+        return False
+    except Exception as e:
+        notify("stderr", f"⚠️ Discord adapter failed: {e}")
+        return False
+
+
 def sync_after_create(
     store: TaskCardStore,
     card_id: int,
@@ -68,7 +90,7 @@ def sync_after_create(
     card_markdown: CardMarkdown,
     notify: Notify = _noop_notify,
 ) -> None:
-    msg_id = post_discord(card_markdown(card))
+    msg_id = _safe_post_discord(post_discord, card_markdown(card), notify)
     if msg_id:
         synced_row = mark_sync(store, card_id, DISCORD_SYNCED, discord_message_id=msg_id)
         record_sync_attempt(store, card_id, "create", DISCORD_SYNCED, discord_message_id=msg_id)
@@ -108,7 +130,7 @@ def sync_after_update(
     msg_id = snapshot.get("discord_message_id")
     if not msg_id:
         return False
-    if not edit_discord(msg_id, card_markdown(snapshot)):
+    if not _safe_edit_discord(edit_discord, msg_id, card_markdown(snapshot), notify):
         error = f"Discord 編輯失敗 (msg_id={msg_id})"
         errored_row = mark_sync(store, card_id, DISCORD_SYNC_ERROR, error)
         record_sync_attempt(store, card_id, "update", DISCORD_SYNC_ERROR, error, msg_id)
@@ -150,7 +172,7 @@ def sync_after_worker_finish(
     msg_id = snapshot.get("discord_message_id")
     if not msg_id:
         return
-    if edit_discord(msg_id, card_markdown(snapshot)):
+    if _safe_edit_discord(edit_discord, msg_id, card_markdown(snapshot), notify):
         synced_row = mark_sync(store, card_id, DISCORD_SYNCED)
         record_sync_attempt(store, card_id, "worker_finish", DISCORD_SYNCED, discord_message_id=msg_id)
         updates = {
@@ -303,7 +325,7 @@ def sync_retry(
                 continue
             card = candidate["_card"]
             if action == "post":
-                msg_id = post_discord(card_markdown(card))
+                msg_id = _safe_post_discord(post_discord, card_markdown(card), notify)
                 if msg_id:
                     row = mark_sync(store, card_id, DISCORD_SYNCED, discord_message_id=msg_id)
                     record_sync_attempt(
@@ -348,7 +370,7 @@ def sync_retry(
                     public.update({"result": "sync_error", "error": error})
             else:
                 msg_id = candidate["discord_message_id"]
-                if edit_discord(msg_id, card_markdown(card)):
+                if _safe_edit_discord(edit_discord, msg_id, card_markdown(card), notify):
                     row = mark_sync(store, card_id, DISCORD_SYNCED)
                     record_sync_attempt(
                         store,

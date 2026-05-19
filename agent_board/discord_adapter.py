@@ -104,23 +104,23 @@ def card_markdown(card: Dict[str, Any]) -> str:
     return text
 
 
-def load_router_token() -> str:
+def load_router_token() -> Optional[str]:
     env_token = os.environ.get("AGENT_BOARD_ADAPTER_TOKEN")
     if env_token:
         return env_token
     if not ENV_PATH.exists():
-        print(f"❌ 找不到 env: {ENV_PATH}", file=sys.stderr)
-        raise SystemExit(1)
+        return None
     for line in ENV_PATH.read_text().splitlines():
         m = re.match(r"^AGENT_BOARD_ADAPTER_TOKEN=(.*)$", line)
         if m:
             return m.group(1).strip().strip('"').strip("'")
-    print("❌ env 中找不到 AGENT_BOARD_ADAPTER_TOKEN", file=sys.stderr)
-    raise SystemExit(1)
+    return None
 
 
 def router_post(path: str, payload: Dict[str, Any], timeout: int = 10) -> Tuple[bool, Dict[str, Any]]:
     token = load_router_token()
+    if not token:
+        return False, {"error": f"missing AGENT_BOARD_ADAPTER_TOKEN (env file: {ENV_PATH})"}
     req = urllib.request.Request(
         f"{ROUTER_URL}{path}",
         data=json.dumps(payload).encode("utf-8"),

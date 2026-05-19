@@ -112,6 +112,22 @@ class TaskCardStore:
     def fetch_cache_card(self, card_id: int) -> Optional[Dict[str, Any]]:
         return self._deps.fetch_cache_card(card_id)
 
+    def list_cards(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        conn = self._deps.open_db()
+        if conn is None:
+            raise CardStoreUnavailable("hub.db 無法開啟")
+        conn.row_factory = sqlite3.Row
+        try:
+            if status is None:
+                rows = conn.execute("SELECT * FROM cards ORDER BY id ASC").fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM cards WHERE status = ? ORDER BY id ASC", (status,)).fetchall()
+            return [self._deps.row_to_cache_card(conn, row) for row in rows]
+        except sqlite3.Error as e:
+            raise CardStoreError(f"hub.db list failed: {e}") from e
+        finally:
+            conn.close()
+
     def mark_pending_sync(self, card_id: int, status: str, error: Optional[str] = None) -> Dict[str, Any]:
         return self._deps.mark_pending_sync(card_id, status, error)
 

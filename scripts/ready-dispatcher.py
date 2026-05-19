@@ -15,10 +15,16 @@ MAX_CLAIMS_PER_RUN = int(os.environ.get("READY_DISPATCH_MAX_CLAIMS", "4"))
 
 def parse_claim_output(text: str) -> dict[str, str]:
     text = text.strip()
-    if not text or text == "0" or text.startswith("inline "):
-        return {}
+    if not text or text == "0":
+        return {"kind": "none"}
     result: dict[str, str] = {}
-    for part in text.split():
+    parts = text.split()
+    if parts[0] == "inline":
+        result["kind"] = "inline"
+        parts = parts[1:]
+    else:
+        result["kind"] = "worker"
+    for part in parts:
         if "=" in part:
             key, value = part.split("=", 1)
             result[key] = value
@@ -77,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         return stale.returncode
 
     spawned = 0
+    inline_claims = 0
     for _ in range(MAX_CLAIMS_PER_RUN):
         proc = subprocess.run(
             [*TASK_CARD_COMMAND, "claim-next", "--worker-timeout-seconds=5400"],
@@ -88,8 +95,24 @@ def main(argv: list[str] | None = None) -> int:
             print(proc.stderr or proc.stdout, file=sys.stderr)
             return proc.returncode
         claim = parse_claim_output(proc.stdout)
-        if not claim:
+        if claim["kind"] == "none":
             break
+        if claim["kind"] == "inline":
+            inline_claims += 1
+            print(
+                f"inline card_id={claim.get('card_id', '')} "
+                f"moved_to={claim.get('moved_to', '-')}"
+            )
+            if receipt_enabled:
+                print(
+                    dispatch_receipt_block(
+                        state="inline",
+                        card_id=claim.get("card_id", ""),
+                        mode="inline",
+                        message="已收件，inline 卡已移交人工處理，dispatcher 會繼續派出其他 ready 卡。",
+                    )
+                )
+            continue
         subprocess.Popen(
             [*TASK_WORKER_COMMAND, claim["card_id"], claim["lease_id"]],
             stdout=subprocess.DEVNULL,
@@ -111,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
                     message="已收件，已派工，背景作業中。",
                 )
             )
-    if receipt_enabled and spawned == 0:
+    if receipt_enabled and spawned == 0 and inline_claims == 0:
         print(
             dispatch_receipt_block(
                 state="noop",

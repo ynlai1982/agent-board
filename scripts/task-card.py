@@ -204,6 +204,15 @@ def _hub_create_card(card: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         die(str(e))
 
 
+def _hub_list_cards(status: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
+    try:
+        return _card_store().list_cards(status)
+    except card_store.CardStoreUnavailable:
+        return None
+    except card_store.CardStoreError as e:
+        die(str(e))
+
+
 def _prepare_result_log(card_id: int, status: str, result_log: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
     if result_log is None:
         return None, None
@@ -550,10 +559,12 @@ def cmd_list(args: List[str]) -> None:
     flt = args[0] if args else None
     if flt and flt not in VALID_STATUSES:
         die(f"status 必須是 {sorted(VALID_STATUSES)}")
-    data = load_snapshot()
-    for c in data["cards"]:
-        if flt and c["status"] != flt:
-            continue
+    cards = _hub_list_cards(flt)
+    if cards is None:
+        print("⚠️ hub.db unavailable; falling back to legacy pending.json cache", file=sys.stderr)
+        data = load_snapshot()
+        cards = [c for c in data["cards"] if not flt or c["status"] == flt]
+    for c in cards:
         e = STATUS_EMOJI.get(c["status"], "❓")
         print(f"{e} #{c['id']:3d} [{c['type']:12s}] [{c['status']:18s}] {c['spec'][:70]}")
 
